@@ -537,7 +537,7 @@ private:
   // Hides or restores every control when the licence verdict changes. The
   // effect already refuses to render without a licence; this is the half that
   // stops the panel from offering knobs that do nothing.
-  void applyLicenseGate();
+  void applyLicenseGate(bool force = false);
 
   // The same gate, but free to call on a path that fires constantly. Writes
   // nothing unless the verdict on screen disagrees with the current one.
@@ -673,7 +673,7 @@ MCColorEqualizerPlugin::MCColorEqualizerPlugin(OfxImageEffectHandle p_Handle)
   // worse version of the same loop — it re-enters an object that is not
   // finished yet.
   m_Publishing = true;
-  applyLicenseGate();
+  applyLicenseGate(true);
   publishNotice();
 #ifdef MC_NEXKEY_DIAGNOSTICS
   publishLicenseReport();
@@ -999,8 +999,11 @@ bool MCColorEqualizerPlugin::isIdentity(const OFX::IsIdentityArguments &p_Args,
 // constant-true, so a development build shows everything and renders
 // everything, exactly as before. UI and render must agree — a panel that
 // empties itself while the effect still applies would be worse than either.
-void MCColorEqualizerPlugin::applyLicenseGate() {
+void MCColorEqualizerPlugin::applyLicenseGate(bool force) {
   const bool hidden = !m_License.allowed();
+  if (!force && hidden == m_GateHidden) {
+    return;
+  }
   m_GateHidden = hidden;
 
   if (m_InputCS) m_InputCS->setIsSecret(hidden);
