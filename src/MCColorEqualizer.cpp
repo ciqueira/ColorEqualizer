@@ -1273,14 +1273,10 @@ void MCColorEqualizerFactory::describeInContext(
   // may need to act on, and it is absent the rest of the time — so it costs
   // nothing to put it where it will be seen when it does show up.
   {
-    // Titled "Update Plugin", not "Notice" — decided 12/09/2026, true as long
-    // as the notice channel stays off (MC_NEXKEY_NOTICE_CHANNEL is not
-    // defined for this build): today this group never shows anything besides
-    // "a new version exists". Turning the notice channel on later
-    // (compatibility, security) would make this title wrong for those cases
-    // and needs revisiting then.
+    // Title is "Notices": with MC_NEXKEY_NOTICE_CHANNEL=1 this group also shows
+    // compatibility/security notices, not only "new version available".
     OFX::GroupParamDescriptor *grp = p_Desc.defineGroupParam("grpNotice");
-    grp->setLabels("Latest Release", "Latest Release", "Latest Release");
+    grp->setLabels("Notices", "Notices", "Notices");
     grp->setOpen(true);   // if it is showing at all, it has something to say
     grp->setIsSecret(true);
     page->addChild(*grp);
