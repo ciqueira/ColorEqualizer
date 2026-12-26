@@ -92,12 +92,11 @@ constexpr int kCheckWaitBudgetMs = 400;
 // has one thing worth interrupting a colourist for, and that is a new
 // version. The other notice types exist for other kinds of software.
 //
-// Off rather than deleted: the notice path is written and tested, so turning
-// it back on is one flag and no archaeology. With it off, chooseActiveItem is
-// told there is no notice, which means the priority rule stays exercised by
-// its own tests and does not become dead code that silently rots.
+// Enabled so notices published in the portal's manifest are evaluated alongside
+// release updates. Builds that want release-only behavior can still pass
+// -DMC_NEXKEY_NOTICE_CHANNEL=0.
 #ifndef MC_NEXKEY_NOTICE_CHANNEL
-#define MC_NEXKEY_NOTICE_CHANNEL 0
+#define MC_NEXKEY_NOTICE_CHANNEL 1
 #endif
 
 inline const char *noticePlatform() {
@@ -183,7 +182,8 @@ public:
   // diagnostics panel prints the real value for exactly this reason: the
   // first load inside Resolve settles it, and a manifest written against a
   // guess would silently match nothing.
-  void start(OpenUrlFn opener, const char *hostName, const char *hostVersion) {
+  void start(OpenUrlFn opener, const char *hostName, const char *hostVersion,
+             const char *channelOverride = nullptr) {
     if (handle_) return;
 
     const char *baseUrl = MC_NEXKEY_BASE_URL;
@@ -206,7 +206,10 @@ public:
     nexkeyruntime_config_init(&config);
     config.tenant_id = MC_NEXKEY_TENANT;
     config.artifact_id = MC_NEXKEY_ARTIFACT;
-    config.channel = MC_NEXKEY_CHANNEL;
+    const char *channel = (channelOverride && channelOverride[0] != '\0')
+                              ? channelOverride
+                              : MC_NEXKEY_CHANNEL;
+    config.channel = channel;
     config.current_version = PLUGIN_VERSION;
     config.platform = noticePlatform();
     config.architecture = noticeArchitecture();
@@ -484,7 +487,7 @@ private:
 class Notices {
 public:
   using OpenUrlFn = int (*)(const char *url);
-  void start(OpenUrlFn, const char *, const char *) {}
+  void start(OpenUrlFn, const char *, const char *, const char * = nullptr) {}
   void shutdown() {}
   bool waitForCheck(int budgetMs) { (void)budgetMs; return false; }
   void poke(bool force = false) { (void)force; }

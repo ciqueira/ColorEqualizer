@@ -519,6 +519,20 @@ public:
            NEXKEYRUNTIME_RENDER_ALLOW;
   }
 
+  bool isBetaEdition() const {
+    if (!handle_ || !configured_) return false;
+    NexKeyRuntimeLicenseSnapshot snapshot{};
+    snapshot.struct_size = sizeof(snapshot);
+    if (nexkeyruntime_license_get_snapshot(handle_, &snapshot) != NEXKEYRUNTIME_OK) {
+      return false;
+    }
+    if (snapshot.activation_id[0] == '\0') return false;
+    if (snapshot.edition_enum == NEXKEYRUNTIME_EDITION_BETA) return true;
+    return snapshot.edition[0] != '\0' &&
+           (std::strcmp(snapshot.edition, "beta") == 0 ||
+            std::strcmp(snapshot.edition, "BETA") == 0);
+  }
+
   LicenseReport report() const {
     LicenseReport out;
     out.enforcing = MC_NEXKEY_ENFORCE ? true : false;
@@ -704,6 +718,7 @@ public:
   bool requestUserRefresh() { return false; }
   bool allowed() const { return true; }
   bool licenseAllows() const { return true; }
+  bool isBetaEdition() const { return false; }
   NexKeyRuntimeLicenseHandle *handle() const { return nullptr; }
 
   LicenseReport report() const {

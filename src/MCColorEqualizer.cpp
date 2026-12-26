@@ -630,7 +630,8 @@ MCColorEqualizerPlugin::MCColorEqualizerPlugin(OfxImageEffectHandle p_Handle)
       hostVersion = buffer;
     }
     m_Notices.start(&openUrlForNotice, host ? host->hostName.c_str() : nullptr,
-                    hostVersion.c_str());
+                    hostVersion.c_str(),
+                    m_License.isBetaEdition() ? "beta" : nullptr);
   }
 
   m_InputCS = fetchChoiceParam(kParamInputCS);
