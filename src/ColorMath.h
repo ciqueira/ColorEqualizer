@@ -55,6 +55,27 @@ inline float smoothstepf(float edge0, float edge1, float value) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+inline float smootherstepf(float edge0, float edge1, float value) {
+    const float t = clampf((value - edge0) / fmaxf(edge1 - edge0, 1e-6f), 0.0f, 1.0f);
+    return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
+}
+
+inline float smooth_compress(float x, float threshold, float limit) {
+    if (x <= threshold) return x;
+    const float headroom = limit - threshold;
+    if (headroom <= 1e-6f) return limit;
+    const float over = x - threshold;
+    return threshold + (over * headroom) / (over + headroom);
+}
+
+inline float3 get_luma_coeffs(int input_cs) {
+    if (input_cs == 0) return make_float3(0.27222872f, 0.67408177f, 0.05368952f);
+    if (input_cs == 1) return make_float3(0.27411851f, 0.87363190f, -0.14775041f);
+    if (input_cs == 2) return make_float3(0.29195377f, 0.82384104f, -0.11579482f);
+    if (input_cs == 3) return make_float3(0.25452418f, 0.78147773f, -0.03600191f);
+    return make_float3(0.2126f, 0.7152f, 0.0722f);
+}
+
 // ─── Color matrices ───────────────────────────────────────────────────────
 
 inline float3 rgb_to_xyz(float3 rgb, int input_cs) {
@@ -249,6 +270,75 @@ static const float LMS_to_XYZ_mat[9] = {
     -0.0763812845f, -0.4214819784f,  1.5861632239f
 };
 
+// ─── Fused linear RGB <-> Oklab LMS matrices (SymPy-verified) ─────────────
+
+inline float3 rgb_to_lms(float3 rgb, int input_cs) {
+    if (input_cs == 0) { // ACEScg (AP1) -> Bradford D60->D65 -> Oklab LMS
+        return make_float3(
+            rgb.x *  0.63169401f + rgb.y *  0.34886161f + rgb.z *  0.01933517f,
+            rgb.x *  0.27007017f + rgb.y *  0.63095146f + rgb.z *  0.09900530f,
+            rgb.x *  0.09879027f + rgb.y *  0.18532155f + rgb.z *  0.71636783f);
+    } else if (input_cs == 1) { // DaVinci Wide Gamut -> Oklab LMS
+        return make_float3(
+            rgb.x *  0.68570951f + rgb.y *  0.45574409f + rgb.z * -0.14156279f,
+            rgb.x *  0.27427422f + rgb.y *  0.81179945f + rgb.z * -0.08604675f,
+            rgb.x *  0.04351009f + rgb.y *  0.15072461f + rgb.z *  0.80624495f);
+    } else if (input_cs == 2) { // ARRI Wide Gamut 3 -> Oklab LMS
+        return make_float3(
+            rgb.x *  0.62777329f + rgb.y *  0.48258676f + rgb.z * -0.11046924f,
+            rgb.x *  0.29246164f + rgb.y *  0.77026417f + rgb.z * -0.06269891f,
+            rgb.x *  0.10970858f + rgb.y *  0.18565481f + rgb.z *  0.70511627f);
+    } else if (input_cs == 3) { // ARRI Wide Gamut 4 -> Oklab LMS
+        return make_float3(
+            rgb.x *  0.66933558f + rgb.y *  0.38905579f + rgb.z * -0.05850057f,
+            rgb.x *  0.25978177f + rgb.y *  0.73051662f + rgb.z *  0.00972853f,
+            rgb.x *  0.10126199f + rgb.y *  0.21285084f + rgb.z *  0.68636682f);
+    }
+    return rgb;
+}
+
+inline float3 lms_to_rgb(float3 lms, int input_cs) {
+    if (input_cs == 0) { // Oklab LMS -> Bradford D65->D60 -> ACEScg (AP1)
+        return make_float3(
+            lms.x *  2.06880275f + lms.y * -1.17517232f + lms.z *  0.10657603f,
+            lms.x * -0.87632853f + lms.y *  2.14976017f + lms.z * -0.27345406f,
+            lms.x * -0.05859423f + lms.y * -0.39407310f + lms.z *  1.45197511f);
+    } else if (input_cs == 1) { // Oklab LMS -> DaVinci Wide Gamut
+        return make_float3(
+            lms.x *  1.88362531f + lms.y * -1.09713302f + lms.z *  0.21364044f,
+            lms.x * -0.63460063f + lms.y *  1.57752473f + lms.z *  0.05693685f,
+            lms.x *  0.01698395f + lms.y * -0.23570435f + lms.z *  1.21814431f);
+    } else if (input_cs == 2) { // Oklab LMS -> ARRI Wide Gamut 3
+        return make_float3(
+            lms.x *  2.23007148f + lms.y * -1.45031394f + lms.z *  0.22041925f,
+            lms.x * -0.85662026f + lms.y *  1.82811328f + lms.z *  0.02835067f,
+            lms.x * -0.12143004f + lms.y * -0.25568286f + lms.z *  1.37644630f);
+    } else if (input_cs == 3) { // Oklab LMS -> ARRI Wide Gamut 4
+        return make_float3(
+            lms.x *  1.87489162f + lms.y * -1.04941800f + lms.z *  0.17467557f,
+            lms.x * -0.66580327f + lms.y *  1.74723576f + lms.z * -0.08151312f,
+            lms.x * -0.07013520f + lms.y * -0.38701527f + lms.z *  1.45645465f);
+    }
+    return lms;
+}
+
+inline float3 lms_to_oklab(float3 lms) {
+    const float lx = lms.x < 0.0f ? -powf(-lms.x, 1.0f / 3.0f) : powf(lms.x, 1.0f / 3.0f);
+    const float ly = lms.y < 0.0f ? -powf(-lms.y, 1.0f / 3.0f) : powf(lms.y, 1.0f / 3.0f);
+    const float lz = lms.z < 0.0f ? -powf(-lms.z, 1.0f / 3.0f) : powf(lms.z, 1.0f / 3.0f);
+    return make_float3(
+        lx *  0.2104542553f + ly *  0.7936177850f + lz * -0.0040720468f,
+        lx *  1.9779984951f + ly * -2.4285922050f + lz *  0.4505937099f,
+        lx *  0.0259040371f + ly *  0.7827717662f + lz * -0.8086757660f);
+}
+
+inline float3 oklab_to_lms(float3 oklab) {
+    const float lx = oklab.x + oklab.y *  0.3963377774f + oklab.z *  0.2158037573f;
+    const float ly = oklab.x + oklab.y * -0.1055613458f + oklab.z * -0.0638541728f;
+    const float lz = oklab.x + oklab.y * -0.0894841775f + oklab.z * -1.2914855480f;
+    return make_float3(lx * lx * lx, ly * ly * ly, lz * lz * lz);
+}
+
 // ─── Oklab conversions ────────────────────────────────────────────────────
 
 inline float3 XYZ_to_Oklab(float3 xyz) {
@@ -263,7 +353,7 @@ inline float oklch_neutral_weight(float3 oklch) {
     const float scale = fmaxf(1.0f, fabsf(oklch.z));
     const float inner = OKLAB_NEUTRAL_EPSILON * scale;
     const float outer = inner * 3.0f;
-    return smoothstepf(inner, outer, oklch.y);
+    return smootherstepf(inner, outer, oklch.y);
 }
 
 inline float3 Oklab_to_XYZ(float3 oklab) {
@@ -352,6 +442,13 @@ inline float rgb_opponent_hue(float3 rgb, float fallback_hue) {
     return wrap_unit(hue);
 }
 
+inline float stable_blue_mask(float3 rgb, int input_cs) {
+    if (input_cs == 0) return 0.0f;
+    const float opponent_hue = rgb_opponent_hue(rgb, 2.0f / 3.0f);
+    const float distance = fabsf(circular_delta(2.0f / 3.0f, opponent_hue));
+    return 1.0f - smootherstepf(25.0f / 360.0f, 75.0f / 360.0f, distance);
+}
+
 inline float stable_blue_selector_hue(float3 rgb, float model_hue,
                                       int input_cs) {
     if (input_cs == 0) return model_hue;
@@ -365,7 +462,7 @@ inline float stable_blue_selector_hue(float3 rgb, float model_hue,
     const float distance =
         fabsf(circular_delta(BLUE_OPPONENT_HUE, opponent_hue));
     const float mask =
-        1.0f - smoothstepf(MASK_INNER, MASK_OUTER, distance);
+        1.0f - smootherstepf(MASK_INNER, MASK_OUTER, distance);
     const float stable_hue =
         wrap_unit(opponent_hue + (BLUE_EQ_CENTER - BLUE_OPPONENT_HUE));
     return wrap_unit(model_hue + circular_delta(model_hue, stable_hue) * mask);
@@ -376,21 +473,14 @@ inline float stable_blue_selector_hue(float3 rgb, float model_hue,
 inline float3 convert_colorSpace_model(float3 rgb, int space_type, bool direction, int input_cs) {
     if (direction) {
         if (space_type >= 11) {
-            // Oklab is defined from scene-linear tristimulus values. Decode the
-            // selected working-space transfer before applying its gamut matrix.
             const float3 linear_rgb = decode_input_transfer(rgb, input_cs);
-            float3 xyz   = rgb_to_xyz(linear_rgb, input_cs);
-            if (input_cs == 0) xyz = adapt_xyz_d60_to_d65(xyz);
-            return OKLAB_to_OKLCH(XYZ_to_Oklab(xyz));
+            return OKLAB_to_OKLCH(lms_to_oklab(rgb_to_lms(linear_rgb, input_cs)));
         }
         if (space_type == 8) return RGB_to_Spherical(rgb);
         return rgb;
     } else {
         if (space_type >= 11) {
-            float3 oklab = OKLCH_to_OKLAB(rgb);
-            float3 xyz   = Oklab_to_XYZ(oklab);
-            if (input_cs == 0) xyz = adapt_xyz_d65_to_d60(xyz);
-            const float3 linear_rgb = xyz_to_rgb(xyz, input_cs);
+            const float3 linear_rgb = lms_to_rgb(oklab_to_lms(OKLCH_to_OKLAB(rgb)), input_cs);
             return encode_input_transfer(linear_rgb, input_cs);
         }
         if (space_type == 8) return Spherical_to_RGB(rgb);
@@ -559,9 +649,65 @@ inline float3 apply_rgb_direct_equalizer(float3 rgb, const float* lut,
         neutral - u / sqrtf(6.0f) + v / sqrtf(2.0f),
         neutral - u / sqrtf(6.0f) - v / sqrtf(2.0f));
 
+    // Hyperbolic soft-knee guard against introducing negative RGB channels
+    const float min_in = fminf(rgb.x, fminf(rgb.y, rgb.z));
+    const float min_floor = fminf(0.0f, min_in);
+    const float min_out = fminf(out.x, fminf(out.y, out.z));
+    if (min_in > min_out + 1e-7f) {
+        const float max_drop = min_in - min_floor;
+        const float drop = min_in - min_out;
+        const float knee = max_drop * 0.85f;
+        if (drop > knee) {
+            const float safe_drop = smooth_compress(drop, knee, max_drop);
+            const float t_safe = clampf(safe_drop / drop, 0.0f, 1.0f);
+            out = rgb + (out - rgb) * t_safe;
+        }
+    }
+
     const float weight = rgb_direct_sat_value(out);
     const float brightness_gain = fmaxf(0.0f, 1.0f + l_delta * weight);
     return out * brightness_gain;
+}
+
+// ─── RGB Spherical EQ helper (shared by Spherical and OKLCH blue blend) ──
+
+inline float3 apply_spherical_eq_deltas(float3 rgb, float h_delta,
+                                        float s_gain, float l_delta) {
+    float3 cs = RGB_to_Spherical(rgb);
+    cs.x = wrap_unit(cs.x + h_delta);
+
+    float chroma_radius_in = cs.z * sinf(cs.y);
+    float neutral_axis = cs.z * cosf(cs.y);
+    if (fabsf(chroma_radius_in) < 1e-7f) chroma_radius_in = 0.0f;
+    float chroma_radius = fmaxf(0.0f, chroma_radius_in * s_gain);
+
+    if (neutral_axis > 1e-7f && chroma_radius > chroma_radius_in) {
+        const float theta = cs.x * 2.0f * PI;
+        const float ct = cosf(theta);
+        const float st = sinf(theta);
+        const float base = neutral_axis / sqrtf(3.0f);
+        const float kr = 2.0f * ct / sqrtf(6.0f);
+        const float kg = -ct / sqrtf(6.0f) + st / sqrtf(2.0f);
+        const float kb = -ct / sqrtf(6.0f) - st / sqrtf(2.0f);
+        float limit = 1e30f;
+        if (kr < 0.0f) limit = fminf(limit, base / -kr);
+        if (kg < 0.0f) limit = fminf(limit, base / -kg);
+        if (kb < 0.0f) limit = fminf(limit, base / -kb);
+        const float eff_limit = fmaxf(chroma_radius_in, limit);
+        const float knee = fmaxf(chroma_radius_in, eff_limit * 0.85f);
+        chroma_radius = smooth_compress(chroma_radius, knee, eff_limit);
+    }
+
+    const float weight = chroma_radius /
+        (chroma_radius + fabsf(neutral_axis) + EPSILON);
+    const float brightness_gain =
+        fmaxf(0.0f, 1.0f + l_delta * weight);
+    chroma_radius *= brightness_gain;
+    neutral_axis *= brightness_gain;
+
+    cs.y = atan2f(chroma_radius, neutral_axis);
+    cs.z = hypotf(chroma_radius, neutral_axis);
+    return Spherical_to_RGB(cs);
 }
 
 // ─── Apply All Equalizers — Parallel Pipeline (1 roundtrip via LUT) ───────
@@ -572,30 +718,33 @@ inline float3 apply_equalizers_parallel(float3 rgb, int space_type, int input_cs
         return apply_rgb_direct_equalizer(rgb, lut, lut_size);
     }
 
-    // ── Single forward conversion ─────────────────────────────────────────
-    float3 cs = convert_colorSpace_model(rgb, space_type, true, input_cs);
-    float hue_normalized = cs.x;
-    if (space_type >= 11) {
-        hue_normalized =
-            stable_blue_selector_hue(rgb, hue_normalized, input_cs);
-    }
-    
-    // Sample baked EQ adjustments
-    float3 eq = sample_lut_1d(lut, lut_size, hue_normalized);
-    float h_delta = eq.x;
-    float s_gain = eq.y;
-    float l_delta = eq.z;
-
-    if (fabsf(h_delta) < 1e-6f &&
-        fabsf(s_gain - 1.0f) < 1e-6f &&
-        fabsf(l_delta) < 1e-6f) {
-        return rgb;
+    if (space_type == 8) {
+        float3 cs = RGB_to_Spherical(rgb);
+        float3 eq = sample_lut_1d(lut, lut_size, cs.x);
+        if (fabsf(eq.x) < 1e-6f &&
+            fabsf(eq.y - 1.0f) < 1e-6f &&
+            fabsf(eq.z) < 1e-6f) {
+            return rgb;
+        }
+        return apply_spherical_eq_deltas(rgb, eq.x, eq.y, eq.z);
     }
 
-    // Hue is undefined at the neutral axis. Fade all OKLCH corrections in
-    // continuously instead of snapping a/b to zero, and keep the protected
-    // inner region bit-exact by bypassing the conversion round trip.
     if (space_type >= 11) {
+        const float3 linear_rgb = decode_input_transfer(rgb, input_cs);
+        const float3 cs = OKLAB_to_OKLCH(lms_to_oklab(rgb_to_lms(linear_rgb, input_cs)));
+        const float hue_normalized = stable_blue_selector_hue(rgb, cs.x, input_cs);
+
+        float3 eq = sample_lut_1d(lut, lut_size, hue_normalized);
+        float h_delta = eq.x;
+        float s_gain = eq.y;
+        float l_delta = eq.z;
+
+        if (fabsf(h_delta) < 1e-6f &&
+            fabsf(s_gain - 1.0f) < 1e-6f &&
+            fabsf(l_delta) < 1e-6f) {
+            return rgb;
+        }
+
         const float neutral_weight = oklch_neutral_weight(cs);
         if (neutral_weight <= 0.0f) {
             return rgb;
@@ -603,65 +752,50 @@ inline float3 apply_equalizers_parallel(float3 rgb, int space_type, int input_cs
         h_delta *= neutral_weight;
         s_gain = 1.0f + (s_gain - 1.0f) * neutral_weight;
         l_delta *= neutral_weight;
-    }
 
-    // ── Apply Adjustments ────────────────────────────────────────────────
-    cs.x += h_delta;
-    if (cs.x < 0.0f) cs.x += 1.0f;
-    if (cs.x >= 1.0f) cs.x -= 1.0f;
-
-    if (space_type == 8) {
-        // Preserve the original spherical transform. Apply saturation to the
-        // opponent-plane radius rather than multiplying the inclination angle.
-        float chroma_radius = cs.z * sinf(cs.y);
-        float neutral_axis = cs.z * cosf(cs.y);
-        if (fabsf(chroma_radius) < 1e-7f) chroma_radius = 0.0f;
-        chroma_radius = fmaxf(0.0f, chroma_radius * s_gain);
-
-        if (neutral_axis > 1e-7f && chroma_radius > 0.0f) {
-            const float theta = cs.x * 2.0f * PI;
-            const float ct = cosf(theta);
-            const float st = sinf(theta);
-            const float base = neutral_axis / sqrtf(3.0f);
-            const float kr = 2.0f * ct / sqrtf(6.0f);
-            const float kg = -ct / sqrtf(6.0f) + st / sqrtf(2.0f);
-            const float kb = -ct / sqrtf(6.0f) - st / sqrtf(2.0f);
-            float limit = 1e30f;
-            if (kr < 0.0f) limit = fminf(limit, base / -kr);
-            if (kg < 0.0f) limit = fminf(limit, base / -kg);
-            if (kb < 0.0f) limit = fminf(limit, base / -kb);
-            chroma_radius = fminf(chroma_radius, limit);
+        const float h_out = wrap_unit(cs.x + h_delta);
+        const float c_adj = fmaxf(0.0f, cs.y * s_gain);
+        float c_out = c_adj;
+        if (c_adj > cs.y) {
+            const float log_luma = dot(rgb, get_luma_coeffs(input_cs));
+            const float hi_rolloff = 1.0f - smootherstepf(0.55f, 0.92f, log_luma);
+            c_out = cs.y + (c_adj - cs.y) * hi_rolloff;
         }
 
-        const float weight = chroma_radius /
-            (chroma_radius + fabsf(neutral_axis) + EPSILON);
-        const float brightness_gain =
-            fmaxf(0.0f, 1.0f + l_delta * weight);
-        chroma_radius *= brightness_gain;
-        neutral_axis *= brightness_gain;
+        const float sat_rel = clampf(c_out / (0.5f * fabsf(cs.z) + c_out + 1e-6f), 0.0f, 1.0f);
+        const float l_out = cs.z * fmaxf(0.0f, 1.0f + l_delta * sat_rel);
 
-        cs.y = atan2f(chroma_radius, neutral_axis);
-        cs.z = hypotf(chroma_radius, neutral_axis);
+        float3 out_linear = lms_to_rgb(oklab_to_lms(OKLCH_to_OKLAB(make_float3(h_out, c_out, l_out))), input_cs);
+        const float min_floor = fminf(0.0f, fminf(linear_rgb.x, fminf(linear_rgb.y, linear_rgb.z)));
+        const float min_out = fminf(out_linear.x, fminf(out_linear.y, out_linear.z));
+        if (c_out > 1e-7f && min_out < min_floor) {
+            float lo = 0.0f;
+            float hi = c_out;
+            float3 best_linear = lms_to_rgb(oklab_to_lms(OKLCH_to_OKLAB(make_float3(h_out, 0.0f, l_out))), input_cs);
+            for (int iter = 0; iter < 8; ++iter) {
+                const float mid = 0.5f * (lo + hi);
+                const float3 cand = lms_to_rgb(oklab_to_lms(OKLCH_to_OKLAB(make_float3(h_out, mid, l_out))), input_cs);
+                const float min_cand = fminf(cand.x, fminf(cand.y, cand.z));
+                if (min_cand >= min_floor) {
+                    lo = mid;
+                    best_linear = cand;
+                } else {
+                    hi = mid;
+                }
+            }
+            out_linear = best_linear;
+        }
 
-        // ── Inverse conversion ───────────────────────────────────────────
-        float3 out = convert_colorSpace_model(cs, space_type, false, input_cs);
-        return out;
-    } else if (space_type >= 11) {
-        // OKLCH has no intrinsic upper bound on chroma. A hard C<=1 clamp
-        // creates visible slope changes in saturated and HDR gradients.
-        cs.y = fmaxf(0.0f, cs.y * s_gain);
-        const float weight = cs.y;
-        cs.z *= fmaxf(0.0f, 1.0f + l_delta * weight);
-    } else {
-        cs.y = clampf(cs.y * s_gain, 0.0f, 1.0f);
-        const float weight = cs.y;
-        cs.z *= fmaxf(0.0f, 1.0f + l_delta * weight);
+        float3 out_rgb = encode_input_transfer(out_linear, input_cs);
+        const float blue_mask = stable_blue_mask(rgb, input_cs);
+        if (blue_mask > 0.0f) {
+            const float3 sph_rgb = apply_spherical_eq_deltas(rgb, h_delta, s_gain, l_delta);
+            out_rgb = out_rgb + (sph_rgb - out_rgb) * blue_mask;
+        }
+        return out_rgb;
     }
 
-    // ── Single inverse conversion ─────────────────────────────────────────
-    float3 out = convert_colorSpace_model(cs, space_type, false, input_cs);
-
-    return out;
+    return rgb;
 }
 
 } // namespace colormath

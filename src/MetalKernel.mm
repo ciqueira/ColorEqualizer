@@ -38,6 +38,27 @@ float mtl_smoothstep(float edge0, float edge1, float value) {
     return t*t*(3.f-2.f*t);
 }
 
+float mtl_smootherstep(float edge0, float edge1, float value) {
+    float t = clamp((value - edge0) / max(edge1 - edge0, 1e-6f), 0.f, 1.f);
+    return t * t * t * (t * (t * 6.f - 15.f) + 10.f);
+}
+
+float mtl_smooth_compress(float x, float threshold, float limit) {
+    if (x <= threshold) return x;
+    float headroom = limit - threshold;
+    if (headroom <= 1e-6f) return limit;
+    float over = x - threshold;
+    return threshold + (over * headroom) / (over + headroom);
+}
+
+float3 mtl_get_luma_coeffs(int cs) {
+    if (cs == 0) return float3(0.27222872f, 0.67408177f, 0.05368952f);
+    if (cs == 1) return float3(0.27411851f, 0.87363190f, -0.14775041f);
+    if (cs == 2) return float3(0.29195377f, 0.82384104f, -0.11579482f);
+    if (cs == 3) return float3(0.25452418f, 0.78147773f, -0.03600191f);
+    return float3(0.2126f, 0.7152f, 0.0722f);
+}
+
 // ─── Color Matrices ──────────────────────────────────────────────────────
 
 float3 mtl_rgb_to_xyz(float3 rgb, int cs) {
@@ -147,6 +168,75 @@ float3 mtl_mv33(constant float* m, float3 v) {
                   m[6]*v.x+m[7]*v.y+m[8]*v.z);
 }
 
+// ─── Fused linear RGB <-> Oklab LMS matrices (SymPy-verified) ─────────────
+
+float3 mtl_rgb_to_lms(float3 rgb, int cs) {
+    if (cs == 0) {
+        return float3(
+            rgb.x *  0.63169401f + rgb.y *  0.34886161f + rgb.z *  0.01933517f,
+            rgb.x *  0.27007017f + rgb.y *  0.63095146f + rgb.z *  0.09900530f,
+            rgb.x *  0.09879027f + rgb.y *  0.18532155f + rgb.z *  0.71636783f);
+    } else if (cs == 1) {
+        return float3(
+            rgb.x *  0.68570951f + rgb.y *  0.45574409f + rgb.z * -0.14156279f,
+            rgb.x *  0.27427422f + rgb.y *  0.81179945f + rgb.z * -0.08604675f,
+            rgb.x *  0.04351009f + rgb.y *  0.15072461f + rgb.z *  0.80624495f);
+    } else if (cs == 2) {
+        return float3(
+            rgb.x *  0.62777329f + rgb.y *  0.48258676f + rgb.z * -0.11046924f,
+            rgb.x *  0.29246164f + rgb.y *  0.77026417f + rgb.z * -0.06269891f,
+            rgb.x *  0.10970858f + rgb.y *  0.18565481f + rgb.z *  0.70511627f);
+    } else if (cs == 3) {
+        return float3(
+            rgb.x *  0.66933558f + rgb.y *  0.38905579f + rgb.z * -0.05850057f,
+            rgb.x *  0.25978177f + rgb.y *  0.73051662f + rgb.z *  0.00972853f,
+            rgb.x *  0.10126199f + rgb.y *  0.21285084f + rgb.z *  0.68636682f);
+    }
+    return rgb;
+}
+
+float3 mtl_lms_to_rgb(float3 lms, int cs) {
+    if (cs == 0) {
+        return float3(
+            lms.x *  2.06880275f + lms.y * -1.17517232f + lms.z *  0.10657603f,
+            lms.x * -0.87632853f + lms.y *  2.14976017f + lms.z * -0.27345406f,
+            lms.x * -0.05859423f + lms.y * -0.39407310f + lms.z *  1.45197511f);
+    } else if (cs == 1) {
+        return float3(
+            lms.x *  1.88362531f + lms.y * -1.09713302f + lms.z *  0.21364044f,
+            lms.x * -0.63460063f + lms.y *  1.57752473f + lms.z *  0.05693685f,
+            lms.x *  0.01698395f + lms.y * -0.23570435f + lms.z *  1.21814431f);
+    } else if (cs == 2) {
+        return float3(
+            lms.x *  2.23007148f + lms.y * -1.45031394f + lms.z *  0.22041925f,
+            lms.x * -0.85662026f + lms.y *  1.82811328f + lms.z *  0.02835067f,
+            lms.x * -0.12143004f + lms.y * -0.25568286f + lms.z *  1.37644630f);
+    } else if (cs == 3) {
+        return float3(
+            lms.x *  1.87489162f + lms.y * -1.04941800f + lms.z *  0.17467557f,
+            lms.x * -0.66580327f + lms.y *  1.74723576f + lms.z * -0.08151312f,
+            lms.x * -0.07013520f + lms.y * -0.38701527f + lms.z *  1.45645465f);
+    }
+    return lms;
+}
+
+float3 mtl_lms_to_oklab(float3 lms) {
+    float lx = lms.x < 0.f ? -pow(-lms.x, 1.f / 3.f) : pow(lms.x, 1.f / 3.f);
+    float ly = lms.y < 0.f ? -pow(-lms.y, 1.f / 3.f) : pow(lms.y, 1.f / 3.f);
+    float lz = lms.z < 0.f ? -pow(-lms.z, 1.f / 3.f) : pow(lms.z, 1.f / 3.f);
+    return float3(
+        lx *  0.2104542553f + ly *  0.7936177850f + lz * -0.0040720468f,
+        lx *  1.9779984951f + ly * -2.4285922050f + lz *  0.4505937099f,
+        lx *  0.0259040371f + ly *  0.7827717662f + lz * -0.8086757660f);
+}
+
+float3 mtl_oklab_to_lms(float3 oklab) {
+    float lx = oklab.x + oklab.y *  0.3963377774f + oklab.z *  0.2158037573f;
+    float ly = oklab.x + oklab.y * -0.1055613458f + oklab.z * -0.0638541728f;
+    float lz = oklab.x + oklab.y * -0.0894841775f + oklab.z * -1.2914855480f;
+    return float3(lx * lx * lx, ly * ly * ly, lz * lz * lz);
+}
+
 float3 mtl_XYZ_to_Oklab(float3 xyz) {
     float3 lms = mtl_mv33(mtl_XYZ_to_LMS, xyz);
     float lx = lms.x<0.f ? -pow(-lms.x, 1.f/3.f) : pow(lms.x, 1.f/3.f);
@@ -158,7 +248,7 @@ float3 mtl_XYZ_to_Oklab(float3 xyz) {
 float mtl_oklch_neutral_weight(float3 lch) {
     float scale = max(1.f, abs(lch.z));
     float inner = OKLAB_NEUTRAL_EPSILON * scale;
-    return mtl_smoothstep(inner, inner * 3.f, lch.y);
+    return mtl_smootherstep(inner, inner * 3.f, lch.y);
 }
 
 float3 mtl_Oklab_to_XYZ(float3 lab) {
@@ -209,6 +299,13 @@ float mtl_rgb_opponent_hue(float3 rgb, float fallback_hue) {
     return mtl_wrap_unit(atan2(v,u)/(2.f*PI));
 }
 
+float mtl_stable_blue_mask(float3 rgb, int input_cs) {
+    if (input_cs == 0) return 0.f;
+    float opponent_hue = mtl_rgb_opponent_hue(rgb, 2.f / 3.f);
+    float distance = abs(mtl_circular_delta(2.f / 3.f, opponent_hue));
+    return 1.f - mtl_smootherstep(25.f / 360.f, 75.f / 360.f, distance);
+}
+
 float mtl_stable_blue_selector_hue(float3 rgb, float model_hue, int input_cs) {
     if (input_cs==0) return model_hue;
 
@@ -218,7 +315,7 @@ float mtl_stable_blue_selector_hue(float3 rgb, float model_hue, int input_cs) {
     const float mask_inner=25.f/360.f;
     const float mask_outer=75.f/360.f;
     float distance=abs(mtl_circular_delta(blue_opponent_hue,opponent_hue));
-    float mask=1.f-mtl_smoothstep(mask_inner,mask_outer,distance);
+    float mask=1.f-mtl_smootherstep(mask_inner,mask_outer,distance);
     float stable_hue=
         mtl_wrap_unit(opponent_hue+blue_eq_center-blue_opponent_hue);
     return mtl_wrap_unit(
@@ -231,18 +328,14 @@ float3 mtl_convert(float3 rgb, int st, bool dir, int cs) {
     if (dir) {
         if (st >= 11) {
             float3 linear_rgb = mtl_decode_transfer3(rgb, cs);
-            float3 xyz = mtl_rgb_to_xyz(linear_rgb, cs);
-            if (cs == 0) xyz = mtl_adapt_xyz_d60_to_d65(xyz);
-            return mtl_OKLAB_to_OKLCH(mtl_XYZ_to_Oklab(xyz));
+            return mtl_OKLAB_to_OKLCH(mtl_lms_to_oklab(mtl_rgb_to_lms(linear_rgb, cs)));
         }
         if (st == 8) return mtl_RGB_to_Spherical(rgb);
         return rgb;
     }
 
     if (st >= 11) {
-        float3 xyz = mtl_Oklab_to_XYZ(mtl_OKLCH_to_OKLAB(rgb));
-        if (cs == 0) xyz = mtl_adapt_xyz_d65_to_d60(xyz);
-        return mtl_encode_transfer3(mtl_xyz_to_rgb(xyz, cs), cs);
+        return mtl_encode_transfer3(mtl_lms_to_rgb(mtl_oklab_to_lms(mtl_OKLCH_to_OKLAB(rgb)), cs), cs);
     }
     if (st == 8) return mtl_Spherical_to_RGB(rgb);
     return rgb;
@@ -313,9 +406,61 @@ float3 mtl_apply_rgb_direct_equalizer(float3 rgb, const device float* lut,
         neutral - u / sqrt(6.0f) + v / sqrt(2.0f),
         neutral - u / sqrt(6.0f) - v / sqrt(2.0f));
 
+    // Hyperbolic soft-knee guard against introducing negative RGB channels
+    float min_in = min(rgb.x, min(rgb.y, rgb.z));
+    float min_floor = min(0.0f, min_in);
+    float min_out = min(out.x, min(out.y, out.z));
+    if (min_in > min_out + 1e-7f) {
+        float max_drop = min_in - min_floor;
+        float drop = min_in - min_out;
+        float knee = max_drop * 0.85f;
+        if (drop > knee) {
+            float safe_drop = mtl_smooth_compress(drop, knee, max_drop);
+            float t_safe = clamp(safe_drop / drop, 0.0f, 1.0f);
+            out = mix(rgb, out, t_safe);
+        }
+    }
+
     float weight = mtl_rgb_direct_sat_value(out);
     float brightness_gain = max(0.0f, 1.0f + l_delta * weight);
     return out * brightness_gain;
+}
+
+// ─── RGB Spherical EQ helper (shared by Spherical and OKLCH blue blend) ──
+
+float3 mtl_apply_spherical_eq_deltas(float3 rgb, float h_delta,
+                                     float s_gain, float l_delta) {
+    float3 cs = mtl_RGB_to_Spherical(rgb);
+    cs.x = mtl_wrap_unit(cs.x + h_delta);
+
+    float chroma_radius_in = cs.z * sin(cs.y);
+    float neutral_axis = cs.z * cos(cs.y);
+    if (abs(chroma_radius_in) < 1e-7f) chroma_radius_in = 0.f;
+    float chroma_radius = max(0.f, chroma_radius_in * s_gain);
+
+    if (neutral_axis > 1e-7f && chroma_radius > chroma_radius_in) {
+        float theta = cs.x * 2.f * PI;
+        float ct = cos(theta), st = sin(theta);
+        float base = neutral_axis / sqrt(3.f);
+        float kr = 2.f * ct / sqrt(6.f);
+        float kg = -ct / sqrt(6.f) + st / sqrt(2.f);
+        float kb = -ct / sqrt(6.f) - st / sqrt(2.f);
+        float limit = 1e30f;
+        if (kr < 0.f) limit = min(limit, base / -kr);
+        if (kg < 0.f) limit = min(limit, base / -kg);
+        if (kb < 0.f) limit = min(limit, base / -kb);
+        float eff_limit = max(chroma_radius_in, limit);
+        float knee = max(chroma_radius_in, eff_limit * 0.85f);
+        chroma_radius = mtl_smooth_compress(chroma_radius, knee, eff_limit);
+    }
+
+    float weight = chroma_radius / (chroma_radius + abs(neutral_axis) + EPSILON);
+    float brightness_gain = max(0.f, 1.f + l_delta * weight);
+    chroma_radius *= brightness_gain;
+    neutral_axis *= brightness_gain;
+    cs.y = atan2(chroma_radius, neutral_axis);
+    cs.z = length(float2(chroma_radius, neutral_axis));
+    return mtl_Spherical_to_RGB(cs);
 }
 
 // ─── Main Kernel — Parallel Pipeline (1 roundtrip) ────────────────────────
@@ -377,82 +522,71 @@ kernel void ColorEqualizerKernel(
         return;
     }
 
-    // ── Single forward conversion ─────────────────────────────────────────
-    float3 cs = mtl_convert(rgb, p_spaceType, true, p_inputCS);
-    float hue_normalized = cs.x;
-    if (p_spaceType>=11) {
-        hue_normalized=
-            mtl_stable_blue_selector_hue(rgb,hue_normalized,p_inputCS);
-    }
-
-    // Sample baked EQ adjustments
-    float3 eq = mtl_sample_lut_1d(p_Lut, 256, hue_normalized);
-    float h_delta = eq.x;
-    float s_gain = eq.y;
-    float l_delta = eq.z;
-
-    if (abs(h_delta)<1e-6f && abs(s_gain-1.f)<1e-6f && abs(l_delta)<1e-6f) {
-        if (p_OutputPremultiplied != 0) rgb *= alpha;
-        p_Output[dstIndex+0]=rgb.x; p_Output[dstIndex+1]=rgb.y;
-        p_Output[dstIndex+2]=rgb.z; p_Output[dstIndex+3]=alpha;
-        return;
-    }
-
-    if (p_spaceType>=11) {
-        float neutral_weight=mtl_oklch_neutral_weight(cs);
-        if (neutral_weight<=0.f) {
-            if (p_OutputPremultiplied != 0) rgb *= alpha;
-            p_Output[dstIndex+0]=rgb.x; p_Output[dstIndex+1]=rgb.y;
-            p_Output[dstIndex+2]=rgb.z; p_Output[dstIndex+3]=alpha;
-            return;
+    if (p_spaceType == 8) {
+        float3 cs = mtl_RGB_to_Spherical(rgb);
+        float3 eq = mtl_sample_lut_1d(p_Lut, 256, cs.x);
+        if (abs(eq.x) >= 1e-6f || abs(eq.y - 1.f) >= 1e-6f || abs(eq.z) >= 1e-6f) {
+            rgb = mtl_apply_spherical_eq_deltas(rgb, eq.x, eq.y, eq.z);
         }
-        h_delta*=neutral_weight;
-        s_gain=1.f+(s_gain-1.f)*neutral_weight;
-        l_delta*=neutral_weight;
-    }
+    } else if (p_spaceType >= 11) {
+        float3 linear_rgb = mtl_decode_transfer3(rgb, p_inputCS);
+        float3 cs = mtl_OKLAB_to_OKLCH(mtl_lms_to_oklab(mtl_rgb_to_lms(linear_rgb, p_inputCS)));
+        float hue_normalized = mtl_stable_blue_selector_hue(rgb, cs.x, p_inputCS);
 
-    // ── Apply Adjustments ────────────────────────────────────────────────
-    cs.x += h_delta;
-    if (cs.x < 0.f) cs.x += 1.f;
-    if (cs.x >= 1.f) cs.x -= 1.f;
+        float3 eq = mtl_sample_lut_1d(p_Lut, 256, hue_normalized);
+        float h_delta = eq.x;
+        float s_gain = eq.y;
+        float l_delta = eq.z;
 
-    if (p_spaceType==8) {
-        float chroma_radius=cs.z*sin(cs.y);
-        float neutral_axis=cs.z*cos(cs.y);
-        if (abs(chroma_radius)<1e-7f) chroma_radius=0.f;
-        chroma_radius=max(0.f,chroma_radius*s_gain);
-        if (neutral_axis>1e-7f && chroma_radius>0.f) {
-            float theta=cs.x*2.f*PI;
-            float ct=cos(theta),st=sin(theta);
-            float base=neutral_axis/sqrt(3.f);
-            float kr=2.f*ct/sqrt(6.f);
-            float kg=-ct/sqrt(6.f)+st/sqrt(2.f);
-            float kb=-ct/sqrt(6.f)-st/sqrt(2.f);
-            float limit=1e30f;
-            if (kr<0.f) limit=min(limit,base/-kr);
-            if (kg<0.f) limit=min(limit,base/-kg);
-            if (kb<0.f) limit=min(limit,base/-kb);
-            chroma_radius=min(chroma_radius,limit);
+        if (abs(h_delta) >= 1e-6f || abs(s_gain - 1.f) >= 1e-6f || abs(l_delta) >= 1e-6f) {
+            float neutral_weight = mtl_oklch_neutral_weight(cs);
+            if (neutral_weight > 0.f) {
+                h_delta *= neutral_weight;
+                s_gain = 1.f + (s_gain - 1.f) * neutral_weight;
+                l_delta *= neutral_weight;
+
+                float h_out = mtl_wrap_unit(cs.x + h_delta);
+                float c_adj = max(0.f, cs.y * s_gain);
+                float c_out = c_adj;
+                if (c_adj > cs.y) {
+                    float log_luma = dot(rgb, mtl_get_luma_coeffs(p_inputCS));
+                    float hi_rolloff = 1.f - mtl_smootherstep(0.55f, 0.92f, log_luma);
+                    c_out = cs.y + (c_adj - cs.y) * hi_rolloff;
+                }
+
+                float sat_rel = clamp(c_out / (0.5f * abs(cs.z) + c_out + 1e-6f), 0.f, 1.f);
+                float l_out = cs.z * max(0.f, 1.f + l_delta * sat_rel);
+
+                float3 out_linear = mtl_lms_to_rgb(mtl_oklab_to_lms(mtl_OKLCH_to_OKLAB(float3(h_out, c_out, l_out))), p_inputCS);
+                float min_floor = min(0.f, min(linear_rgb.x, min(linear_rgb.y, linear_rgb.z)));
+                float min_out = min(out_linear.x, min(out_linear.y, out_linear.z));
+                if (c_out > 1e-7f && min_out < min_floor) {
+                    float lo = 0.f;
+                    float hi = c_out;
+                    float3 best_linear = mtl_lms_to_rgb(mtl_oklab_to_lms(mtl_OKLCH_to_OKLAB(float3(h_out, 0.f, l_out))), p_inputCS);
+                    for (int iter = 0; iter < 8; ++iter) {
+                        float mid = 0.5f * (lo + hi);
+                        float3 cand = mtl_lms_to_rgb(mtl_oklab_to_lms(mtl_OKLCH_to_OKLAB(float3(h_out, mid, l_out))), p_inputCS);
+                        float min_cand = min(cand.x, min(cand.y, cand.z));
+                        if (min_cand >= min_floor) {
+                            lo = mid;
+                            best_linear = cand;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    out_linear = best_linear;
+                }
+
+                float3 out_rgb = mtl_encode_transfer3(out_linear, p_inputCS);
+                float blue_mask = mtl_stable_blue_mask(rgb, p_inputCS);
+                if (blue_mask > 0.f) {
+                    float3 sph_rgb = mtl_apply_spherical_eq_deltas(rgb, h_delta, s_gain, l_delta);
+                    out_rgb = mix(out_rgb, sph_rgb, blue_mask);
+                }
+                rgb = out_rgb;
+            }
         }
-        float weight=chroma_radius/(chroma_radius+abs(neutral_axis)+EPSILON);
-        float brightness_gain=max(0.f,1.f+l_delta*weight);
-        chroma_radius*=brightness_gain;
-        neutral_axis*=brightness_gain;
-        cs.y=atan2(chroma_radius,neutral_axis);
-        cs.z=length(float2(chroma_radius,neutral_axis));
-
-        // ── Inverse conversion ────────────────────────────────────────────
-        rgb = mtl_convert(cs, p_spaceType, false, p_inputCS);
-    } else if (p_spaceType>=11) {
-        cs.y=max(0.f,cs.y*s_gain);
-        float weight=cs.y;
-        cs.z*=max(0.f,1.f+l_delta*weight);
-        rgb = mtl_convert(cs, p_spaceType, false, p_inputCS);
-    } else {
-        cs.y=clamp(cs.y*s_gain,0.f,1.f);
-        float weight=cs.y;
-        cs.z*=max(0.f,1.f+l_delta*weight);
-        rgb = mtl_convert(cs, p_spaceType, false, p_inputCS);
     }
 
     if (p_OutputPremultiplied != 0) rgb *= alpha;
